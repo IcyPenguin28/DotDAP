@@ -3,25 +3,40 @@ from __future__ import annotations
 import asyncio
 import time
 import random
-from typing import Any, Dict, Set, Optional
+from typing import TYPE_CHECKING, Any, Dict, Set, Optional
+
+if TYPE_CHECKING:
+    import kvui
 
 from enum import Enum
 
 from worlds.AutoWorld import World
 from NetUtils import ClientStatus
-from CommonClient import CommonContext, ClientCommandProcessor, server_loop, gui_enabled
+from CommonClient import CommonContext, ClientCommandProcessor, server_loop, gui_enabled, logger
 
 
 from .items import DotDItem, ITEM_NAME_TO_ID
-from .elite_elements import DEFAULT_ELITE_ELEMENTS
+from .elite_elements import DEFAULT_ELITE_ELEMENTS, ELITE_ELEMENT_TO_BASE_DURABILITY, \
+    ELITE_ELEMENT_TO_GLOW_COLOR, ELITE_ELEMENT_TO_MASK_COLOR, \
+    ELITE_NAME_TO_GLOW_SIZE, ENEMY_NAME_TO_ID, LEVEL_NAME_TO_ELITES
 from .options import DotDOptions
 from .world import DotDWorld
 from .locations import LOCATION_FLAG_ADDRESS_TO_NAME, LOCATION_NAME_TO_ID
 from .pcsx2_interface.pine import Pine, struct
-# from .interface import install_element_rando_hook
+from .patches import *
 
 import logging
 logging.getLogger("websockets").setLevel(logging.WARNING)
+
+# Attempt UT injection
+# This block of code has been lifted from Super Mario Sunshine's Archipelago implementation
+# Credit to them! :)
+TRACKER_LOADED = False
+try:
+    from worlds.tracker.TrackerClient import TrackerGameContext as SuperContext
+    TRACKER_LOADED = True
+except ModuleNotFoundError:
+    from CommonClient import CommonContext as SuperContext
 
 # Useful addresses
 ADDR_SPYRO_CURRENT_HP = 0x9FEAE0
@@ -123,6 +138,19 @@ ADDR_WIND_UNLOCKED = 0x00A6C6A7
 
 ALL_ELEMENTS_SET = {"Fire", "Electricity", "Ice", "Earth", "Poison", "Fear", "Wind", "Shadow"}
 
+ELEMENT_NAME_TO_ID = {
+    "Fire": 0,
+    "Ice": 1,
+    "Earth": 2,
+    "Electricity": 3,
+    "Poison": 4,
+    "Shadow": 5,
+    "Fear": 6,
+    "Wind": 7,
+    "Purple Fury": 8,
+    "Dark Fury": 9
+}
+
 ELEMENT_NAME_TO_UNLOCKED_ADDRESS = {
     "Fire": ADDR_FIRE_UNLOCKED,
     "Electricity": ADDR_ELEC_UNLOCKED,
@@ -144,11 +172,6 @@ ITEM_NAME_TO_ELEMENT = {
     "Cynder's Wind": "Wind",
     "Cynder's Shadow": "Shadow",
 }
-
-# Pointer to class values
-# Every object of a given class has the same pointer value at offset 0x0
-# Note that the class names can't be seen on PS2, but they can on Wii by following the pointer chain at offset 0x0
-CLASS_PTR_CKS08GAMESTRUCTURE = 0x00788330
 
 ARMOR_NAME_TO_ADDRESS = {
     "Spyro Helmet Silver": ADDR_SPYRO_HELMET_SILVER,
@@ -209,101 +232,9 @@ LEVEL_NAME_TO_SCRATCH_ADDRESS = {
     name: addr + 0x11 for name, addr in LEVEL_NAME_TO_ADDRESS.items()
 }
 
-# Starting flag of the AP Catacombs chapter unlock (in vanilla this is an unused unlock)
-ADDR_NEW_GAME_CATACOMBS_UNLOCK = 0x00A3CE4C
-
 # Expected game ID for NTSC-U version of Dawn of the Dragon
 # PINE's get_game_id() typically returns the disc serial, e.g. "SLUS-21820"
 EXPECTED_GAME_ID = "SLUS-21820"
-
-# Patching
-ADDR_ARMOR_OWNERSHIP_CHECK_HOOK = 0x0039C2CC
-ADDR_ARMOR_OWNERSHIP_CHECK_ROUTINE = 0x01FFED38
-
-# Enemy data
-ENEMY_NAME_TO_ID = {
-    "Grublin":      b"\x00",
-    "Grublin Fly":  b"\x01",
-    "Hero Grublin": b"\x02",
-    "Crossbow Orc": b"\x03",
-    "Axe Orc":      b"\x04",
-    "Hero Orc":     b"\x05",
-    "Troll":        b"\x06",
-    "Shadow":       b"\x07",
-    "Wyvern":       b"\x08"
-}
-
-LEVEL_NAME_TO_ELITES = {
-    "The Catacombs": ["Grublin"],
-    "Twilight Falls": ["Grublin Fly"],
-    "Valley of Avalar": ["Axe Orc"],
-    "Ruins of Warfang": ["Troll"],
-    "The Dam": ["Crossbow Orc"],
-    "Burned Lands": ["Hero Orc"],
-    "Floating Islands": ["Wyvern", "Hero Grublin"],
-}
-
-# These are base durabilities manually calculated in a way so that the masks can be broken in solo with lvl 1 elements, no armors and base mana
-# Masks are very weird and somehow take more damage from dmg/second attacks like Dragon Fire every frame (Elite itself takes normal damage)
-# They also take damage while the enemy is blocking, even if the enemy itself doesn't
-# Most Elites have green gem clusters nearby so these durabilities could be buffed a little
-ELITE_ELEMENT_TO_BASE_DURABILITY = {
-    "Fire": 900.0,
-    "Ice": 600.0,
-    "Earth": 500.0,
-    "Electricity": 200.0,
-    "Poison": 500.0,
-    "Shadow": 1000.0,
-    "Fear": 1000.0,
-    "Wind": 500.0
-}
-
-ELITE_ELEMENT_TO_MASK_COLOR = {
-    "Fire": bytes([0xAF, 0x4F, 0x00]),
-    "Ice": bytes([0x40, 0x7F, 0xFF]),
-    "Earth": bytes([0x00, 0x67, 0x22]),
-    "Electricity": bytes([0xAF, 0x96, 0x00]),
-    "Poison": bytes([0x55, 0x99, 0x00]),
-    "Shadow": bytes([0x00, 0x00, 0x24]),
-    "Fear": bytes([0x69, 0x00, 0x00]),
-    "Wind": bytes([0x69, 0x69, 0x8F])
-}
-
-# Unfortunately, most Elite glows do not have the correct flags that allow to display darker colors (they get more transparent instead)
-# These flags are read when deserializing the object, but editing those flags once the object has been deserialized does nothing,
-# which is a shame because otherwise the fix would have been very easy
-ELITE_ELEMENT_TO_GLOW_COLOR = {
-    "Fire": bytes([0xFF, 0xAF, 0x00, 0xBF]),
-    "Ice": bytes([0x7F, 0xCF, 0xFF, 0x7F]),
-    "Earth": bytes([0x00, 0xFF, 0x00, 0x7F]),
-    "Electricity": bytes([0xFF, 0xF4, 0x00, 0x8F]),
-    "Poison": bytes([0xBB, 0xFF, 0x00, 0x9F]),
-    "Shadow": bytes([0x00, 0x00, 0xFF, 0x9F]),   #Can't do black so blue it is
-    "Fear": bytes([0xFF, 0x00, 0x00, 0x8F]),
-    "Wind": bytes([0xFF, 0xFF, 0xFF, 0x9F])
-}
-
-ELITE_NAME_TO_GLOW_SIZE = {
-    "Grublin":      3.0,
-    "Grublin Fly":  3.0,
-    "Axe Orc":      5.0,
-    "Troll":        9.0,
-    "Crossbow Orc": 4.0,
-    "Hero Orc":     8.0
-}
-
-ELEMENT_NAME_TO_ID = {
-    "Fire": 0,
-    "Ice": 1,
-    "Earth": 2,
-    "Electricity": 3,
-    "Poison": 4,
-    "Shadow": 5,
-    "Fear": 6,
-    "Wind": 7,
-    "Purple Fury": 8,
-    "Dark Fury": 9
-}
 
 class MemoryReader:
     def __init__(self):
@@ -318,12 +249,12 @@ class MemoryReader:
             self.client.connect()
             if self.client.is_connected():
                 self._connected = True
-                print("Connected to PCSX2 via PINE")
+                logger.info("Connected to PCSX2 via PINE")
                 return True
         except Exception as e:
             pass
         self._connected = False
-        print("Could not connect to PCSX2. Is PINE enabled in Advanced Settings?")
+        logger.warning("Could not connect to PCSX2. Is PINE enabled in Advanced Settings? Trying again in 3 seconds...")
         return False
 
     @property
@@ -364,6 +295,9 @@ class MemoryReader:
     def write_bytes(self, ps2_address: int, data: bytes) -> bool:
         return self._safe_op(lambda: self.client.write_bytes(ps2_address, data)) is not None
 
+    def write_string(self, ps2_address: int, string: str) -> bool:
+        return self._safe_op(lambda: self.client.write_string(ps2_address, string)) is not None
+
     def read_float(self, ps2_address: int) -> Optional[float]:
         data = self.read_bytes(ps2_address, 4)
         return struct.unpack("<f", data)[0] if data is not None else None
@@ -379,11 +313,13 @@ class MemoryReader:
         return self._safe_op(lambda: self.client.get_game_id())
 
 
-class DotDContext(CommonContext):
+class DotDContext(SuperContext):
     game = "The Legend of Spyro: Dawn of the Dragon"
 
     def __init__(self, server_address, password):
         super().__init__(server_address, password)
+
+        self.tags = {"AP"}  # According to SMS, this makes it a client rather than just a tracker
 
         self.memory = MemoryReader()
         self.items_handling = 0b111
@@ -404,6 +340,9 @@ class DotDContext(CommonContext):
         # The level watcher will update those pointers when needed
         self.addr_spyro_hero = None
         self.addr_cynder_hero = None
+
+        # Custom string replacement for Story Mode over
+        self.story_mode_string = "Use Chapter for Archipelago!"
 
         # ---------------------------------------------------------------
         # Idempotency tracking (fix for !collect / reconnect double-apply)
@@ -438,7 +377,16 @@ class DotDContext(CommonContext):
         self.shuffled_elements = set()
         self.learn_wall_climbing = False
         self.learn_wall_running = False
+        self.hyper_enemies = False
+        self.enemy_health = 0
         self.random_elite_elements = 0
+        self.fix_broken_armors = False
+        self.spawn_with_full_restore = False
+
+        # Default goal options values
+        self.goal_type = 0
+        self.goal_threshold = 0 # This value is shared between goal types that have a threshold since only one goal type may be active at a time
+        self.always_defeat_malefor = False
 
         # Prepare to fire an async task to check for when wall climbing/running can be learned
         self._wall_climbing_setter_task: Optional[asyncio.Task] = None
@@ -448,6 +396,15 @@ class DotDContext(CommonContext):
         self._game_version_ok: bool = False
         # Whether final boss defeat has already been sent to the server
         self._goal_sent: bool = False
+
+    # ------------------------------------------------------------------
+    # GUI
+    # ------------------------------------------------------------------
+    def make_gui(self) -> type["kvui.GameManager"]:
+        gui = super().make_gui()
+        # Change the client's name so it's no longer "Archipelago Text Client"
+        gui.base_title = "Archipelago Spyro DotD Client"
+        return gui
 
     # ------------------------------------------------------------------
     # Game version guard
@@ -484,6 +441,7 @@ class DotDContext(CommonContext):
         print(f"Checked Locations: {self.checked_locations}")
 
     def on_package(self, cmd: str, args: dict):
+        super().on_package(cmd, args)   # Apparently necessary for the UT mix-in to see packages
         if cmd == "Connected":
             print("Connected to Archipelago!")
 
@@ -496,7 +454,6 @@ class DotDContext(CommonContext):
             # -------------------------------------------------------
             # Handle item state update
             self._reset_item_state()
-            self.apply_patches()
 
             # Handle death link
             self.death_link_enabled = bool(args["slot_data"].get("death_link", 0))
@@ -509,12 +466,6 @@ class DotDContext(CommonContext):
             order = args["slot_data"].get("chapter_order")
             if order:
                 self.chapter_order = order + ["Malefor's Lair"]
-            
-            # Always have the first chapter unlocked
-            self.memory.write_bytes(LEVEL_NAME_TO_SCRATCH_ADDRESS[self.chapter_order[0]], b"\x01")
-            # If the first chapter is Catacombs, we need to set the starting flag so the player doesn't lose the chapter when selecting New Game
-            if self.chapter_order[0] == "Catacombs":
-                self.memory.write_bytes(ADDR_NEW_GAME_CATACOMBS_UNLOCK, b"\x01")
             
             # Handle Learn Fury (current_key is useless. slot_data I believe stores ints instead. Which int means which option is found in options.py)
             self.learn_fury = args["slot_data"].get("learn_fury", 0)
@@ -534,12 +485,11 @@ class DotDContext(CommonContext):
             if not self.learn_wall_running:
                 self._learned_wall_running = True
 
-            # Handle Shuffled Elements
-            # Since elements can be already known on connection, 
-            for element in self._learned_elements:
-                scratch_addr = ELEMENT_NAME_TO_UNLOCKED_ADDRESS.get(element)
-                if scratch_addr:
-                    self.memory.write_bytes(scratch_addr, b"\x01")
+            # Hyper Enemies
+            self.hyper_enemies = bool(args["slot_data"].get("hyper_enemies", 0))
+
+            # Enemy Health
+            self.enemy_health = args["slot_data"].get("enemy_health", 0)
 
             # Random Elite Elements
             self.random_elite_elements = args["slot_data"].get("random_elite_elements", 0)
@@ -547,8 +497,39 @@ class DotDContext(CommonContext):
             if elems:
                 self.elite_elements = elems
 
+            # Fix Broken Armors
+            self.fix_broken_armors = bool(args["slot_data"].get("fix_broken_armors", 0))
+
+            # Full Restore on Spawn
+            self.spawn_with_full_restore = bool(args["slot_data"].get("spawn_with_full_restore", 0))
+
+            # Goal options
+            self.goal_type = args["slot_data"].get("goal_condition", 0)
+            self.always_defeat_malefor = bool(args["slot_data"].get("always_defeat_malefor", 0))
+
+            if self.goal_type == 1:
+                # Elite Hunter
+                self.goal_threshold = args["slot_data"].get("elite_hunter_threshold", 8)
+            elif self.goal_type == 2:
+                # Clear Chapters
+                self.goal_threshold = args["slot_data"].get("clear_chapters_threshold", 10)
+
             # Set current level to None to reinit the level data / refetch pointers
             self.current_level = None
+
+            if self.memory.is_connected and self.check_game_version():
+                # In case a wrong game was loaded previously so that operations can resume
+                self._game_version_ok = True
+                # Apply patches
+                self.apply_patches()
+                # Always have the first chapter unlocked
+                self.memory.write_bytes(LEVEL_NAME_TO_SCRATCH_ADDRESS[self.chapter_order[0]], b"\x01")
+                # Handle Shuffled Elements
+                # Since elements can be already known on connection, 
+                for element in self._learned_elements:
+                    scratch_addr = ELEMENT_NAME_TO_UNLOCKED_ADDRESS.get(element)
+                    if scratch_addr:
+                        self.memory.write_bytes(scratch_addr, b"\x01")
 
         elif cmd == "ReceivedItems":
             try:
@@ -566,8 +547,9 @@ class DotDContext(CommonContext):
                     print(f"Received {item_name} from player {net_item.player}")
                     self._accumulate_item(item_name)
 
-                # Apply the newly-computed totals to game memory
-                self._flush_item_state()
+                if self.memory.is_connected and self._game_version_ok:
+                    # Apply the newly-computed totals to game memory
+                    self._flush_item_state()
 
             except Exception as e:
                 print(f"on_package encountered exception: {e}")
@@ -599,6 +581,9 @@ class DotDContext(CommonContext):
         # the correct "everything not in the shuffle pool" state
         self._learned_elements = ALL_ELEMENTS_SET.difference(self.shuffled_elements)
 
+        # Reset all armor, level and element unlock flags to 0
+        if self.memory.is_connected and self._game_version_ok:
+            self.reset_scratch_flags()
 
     def _accumulate_item(self, item_name: str):
         """
@@ -737,85 +722,30 @@ class DotDContext(CommonContext):
     # ------------------------------------------------------------------
     # Patches
     # ------------------------------------------------------------------
-    def install_element_rando(self):
-        routine = bytes([
-            0x00, 0x00, 0x11, 0x24,
-            0x24, 0x00, 0x44, 0x92,
-            0x02, 0x00, 0x80, 0x10,
-            0x21, 0x88, 0x23, 0x02,
-            0x04, 0x00, 0x31, 0x26,
-            0xA6, 0x00, 0x04, 0x3C,
-            0xA0, 0xC6, 0x84, 0x34,
-            0x21, 0x20, 0x91, 0x00,
-            0x00, 0x00, 0x84, 0x90,
-            0x02, 0x00, 0x80, 0x10,
-            0x00, 0x00, 0x00, 0x00,
-            0x70, 0x1D, 0x43, 0xAE,
-            0x13, 0xA7, 0x0D, 0x08,
-            0x01, 0x00, 0x11, 0x64
-        ])
-        hook1 = bytes([
-            0x80, 0xFE, 0x7F, 0x08,
-            0x00, 0x00, 0x03, 0x24
-        ])
 
-        hook2 = bytes([
-            0x80, 0xFE, 0x7F, 0x08,
-            0x25, 0x18, 0x80, 0x00
-        ])
-
-        hook3 = bytes([
-            0x80, 0xFE, 0x7F, 0x08,
-            0x00, 0x00, 0x00, 0x00
-        ])
-
-        hook4 = bytes([
-            0x00, 0x00, 0x03, 0x24,
-            0x80, 0xFE, 0x7F, 0x08
-        ])
-
-        self.memory.write_bytes(0x01FFFA00, routine)
-        self.memory.write_bytes(0x00369A2C, hook1)
-        self.memory.write_bytes(0x00369A34, hook2)
-        self.memory.write_bytes(0x00369A58, hook3)
-        self.memory.write_bytes(0x00369A64, hook3)
-        self.memory.write_bytes(0x00369A8C, hook3)
-        self.memory.write_bytes(0x00369BB4, hook4)
     def apply_patches(self):
-        # ARMOR OWNERSHIP BYTE SPLIT
-        self.memory.write_bytes(ADDR_ARMOR_OWNERSHIP_CHECK_ROUTINE, bytes([
-            0x21, 0x00, 0x83, 0x90,  # lbu v1, 0x21(a0)
-            0xB4, 0x70, 0x0E, 0x08,  # j 0x0039c2d0
-            0x00, 0x00, 0x00, 0x00,  # nop
-            0x00, 0x00, 0x00, 0x00,  # nop
-        ]))
-        self.memory.write_bytes(ADDR_ARMOR_OWNERSHIP_CHECK_HOOK, bytes([
-            0x4E, 0xFB, 0x7F, 0x08,  # j 0x01FFED38
-        ]))
+        install_armor_ownership_byte_split(self)
+        install_chapter_unlock_byte_split(self)
+        install_chapter_mode_permanent_unlock(self)
+        install_story_mode_permanent_lock(self)
+        install_empty_blue_gems(self)
+        install_enemy_health_mult_override(self)
+        # install_story_mode_string_override(self)
 
-        # CHAPTER UNLOCK BYTE SPLIT
-        self.memory.write_bytes(0x003BDCC4, bytes([
-            0x54, 0x02, 0x45, 0x90
-        ]))
+        # Options-based patches
+        if self.hyper_enemies:
+            install_hyper_enemies(self)
 
-        # CHAPTER MENU PERMANENT UNLOCK PATCH
-        self.memory.write_bytes(0x005E7CB0, bytes([
-            0x01, 0x00, 0x03, 0x34
-        ]))
+        if self.fix_broken_armors:
+            install_armor_fixes(self)
 
-        # STORY MODE PERMANENT LOCK PATCH
-        self.memory.write_bytes(0x005E7C78, bytes([
-            0x01, 0x00, 0x05, 0x34
-        ]))
+        # This does not need an if since the AP gives all element items not shuffled via the YAML
+        # to mimic vanilla behavior in this non-vanilla system.
+        install_element_rando(self)
 
-        # BLUE GEMS GIVE 0 EXP PATCH
-        self.memory.write_u32(0x009FEB14, 0)
+        logger.info("Game patches applied.")
 
-        # ELEMENT RANDO
-        self.install_element_rando()
-
-        print("Game patches applied.")
-
+    #NOTE: No longer used
     def restore_scratch_flags(self):
         # Restore armor scratch flags from received armor set
         for armor_name in self._received_armor:
@@ -838,6 +768,11 @@ class DotDContext(CommonContext):
 
         print("Scratch flags restored.")
 
+    def reset_scratch_flags(self):
+        for values in [ARMOR_NAME_TO_SCRATCH_ADDRESS.values(), LEVEL_NAME_TO_SCRATCH_ADDRESS.values(), ELEMENT_NAME_TO_UNLOCKED_ADDRESS.values()]:
+            for scratch_addr in values:
+                self.memory.write_bytes(scratch_addr, b"\x00")
+
     # ------------------------------------------------------------------
     # Death / kill
     # ------------------------------------------------------------------
@@ -851,6 +786,24 @@ class DotDContext(CommonContext):
         elif self.addr_cynder_hero and self.memory.read_bytes(self.addr_cynder_hero + 0x25, 1) == b"\x01":
             self.memory.write_u32(ADDR_CYNDER_CURRENT_HP, 0)
         self.player_dead = True
+
+
+    # ------------------------------------------------------------------
+    # Full Restore
+    # ------------------------------------------------------------------
+    def full_restore(self):
+        print("Attempting full restore...")
+        # Health
+        spyro_max_hp = 300 + 100 * (health_gems_collected // 4)
+        self.memory.write_u32(ADDR_SPYRO_CURRENT_HP, spyro_max_hp)
+        cynder_max_hp = 300 + 100 * (health_gems_collected // 5)
+        self.memory.write_u32(ADDR_CYNDER_CURRENT_HP, cynder_max_hp)
+
+        # Mana
+        spyro_max_mana = 300 + 100 * (mana_gems_collected // 5)
+        self.memory.write_u32(ADDR_SPYRO_CURRENT_MANA, spyro_max_mana)
+        cynder_max_mana = 300 + 100 * (mana_gems_collected // 4)
+        self.memory.write_u32(ADDR_CYNDER_CURRENT_MANA, cynder_max_mana)
 
     # ------------------------------------------------------------------
     # Legacy per-item receive handlers (still used for instant consumables)
@@ -897,7 +850,7 @@ class DotDContext(CommonContext):
         if not self._goal_sent and self.slot:
             await self.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL}])
             self._goal_sent = True
-            print("Goal sent: Malefor defeated!")
+            print("Goal sent!")
 
     # ------------------------------------------------------------------
     # Hero pointers (dragon data in levels)
@@ -930,7 +883,7 @@ class DotDContext(CommonContext):
             print(f"Could not get Hero pointers.")
         return success
 
- # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Elite Enemy stuff
     # ------------------------------------------------------------------
     def edit_elite_data(self, elite_name: str) -> bool:
@@ -1052,7 +1005,7 @@ mana_gems_collected = 0
 async def emulator_watchdog(ctx: DotDContext):
     """
     Periodically tries to reconnect to PCSX2 if the connection was lost.
-    Also re-checks the game version and re-applies patches after reconnection.
+    Also re-checks the game version after reconnection.
     """
     while True:
         try:
@@ -1062,18 +1015,14 @@ async def emulator_watchdog(ctx: DotDContext):
                 # Try to reconnect silently
                 reconnected = ctx.memory._try_connect()
                 if reconnected:
-                    print("[Watchdog] Reconnected to PCSX2.")
+                    logger.info("Reconnected to PCSX2.")
                     # Re-validate game version on reconnect
                     if not ctx.check_game_version():
                         ctx._game_version_ok = False
-                        print("[Watchdog] Wrong game version after reconnect — pausing operations.")
+                        logger.warning("Wrong game version after reconnect - pausing operations.")
                     else:
                         ctx._game_version_ok = True
-                        # Re-apply patches and restore flags since emulator memory was wiped
-                        if ctx.slot:
-                            ctx.apply_patches()
-                            ctx.restore_scratch_flags()
-                            ctx._flush_item_state()
+                        logger.info("Dawn of the Dragon detected!")
         except Exception as e:
             print(f"[Watchdog] Unexpected error: {e}")
 
@@ -1179,10 +1128,33 @@ async def goal_watcher(ctx: DotDContext):
     """
     while True:
         try:
-            if ctx.slot and ctx.memory.is_connected and ctx._game_version_ok and not ctx._goal_sent and ctx.current_level and ctx.current_level != "Main Menu":
-                data = ctx.memory.read_bytes(ADDR_FINAL_BOSS_DEFEATED, 1)
-                if data is not None and int.from_bytes(data, byteorder="little") == 1:
-                    await ctx.send_goal_completion()
+            if ctx.slot and ctx.memory.is_connected and ctx._game_version_ok:
+                if ctx.goal_type == 0 or ctx.always_defeat_malefor:
+                    # Defeat Malefor
+                    if not ctx._goal_sent and ctx.current_level and ctx.current_level != "Main Menu":
+                        data = ctx.memory.read_bytes(ADDR_FINAL_BOSS_DEFEATED, 1)
+                        if data is not None and int.from_bytes(data, byteorder="little") == 1:
+                            await ctx.send_goal_completion()
+                if ctx.goal_type == 1:
+                    # Elite Hunter
+                    if not ctx._goal_sent and ctx.current_level:
+                        defeated_elites = ctx.checked_locations.intersection(set(id for id in range(301, 309))) # The location IDs for every elite enemy
+                        if len(defeated_elites) >= ctx.goal_threshold:
+                            # Goal completed. Either open Malefor's Lair on the Chapter menu or send goal immediately.
+                            if ctx.always_defeat_malefor:
+                                ctx.memory.write_bytes(LEVEL_NAME_TO_SCRATCH_ADDRESS["Malefor's Lair"], b"\x01")
+                            else:
+                                await ctx.send_goal_completion()
+                elif ctx.goal_type == 2:
+                    # Clear Chapters
+                    if not ctx._goal_sent and ctx.current_level:
+                        chapters_cleared = ctx.checked_locations.intersection(set(id for id in range(501, 511))) # The location IDs for every level clear
+                        if len(chapters_cleared) >= ctx.goal_threshold:
+                            # Goal completed. Either open Malefor's Lair on the Chapter menu or send goal immediately.
+                            if ctx.always_defeat_malefor:
+                                ctx.memory.write_bytes(LEVEL_NAME_TO_SCRATCH_ADDRESS["Malefor's Lair"], b"\x01")
+                            else:
+                                await ctx.send_goal_completion()
         except Exception as e:
             print(f"Error in goal_watcher: {e}")
         await asyncio.sleep(0.5)
@@ -1197,6 +1169,7 @@ async def level_watcher(ctx: DotDContext):
     Data that was never meant to be overwritten once loaded is already loaded in memory at this point
     and can be freely edited. Changes will last for as long as the level is loaded.
     Pointers to dynamic objects that need to be used later such as the Hero data are also fetched here.
+    Patches and items are restored on the Main Menu when necessary.
     """
     while True:
         try:
@@ -1234,6 +1207,14 @@ async def level_watcher(ctx: DotDContext):
                             ctx.memory.write_float(ctx.addr_spyro_hero + 0x9E0, 9999.0)
                             ctx.memory.write_float(ctx.addr_cynder_hero + 0x9E0, 9999.0)
 
+                        # Update stats based on Spawn With Full Restore settings
+                        if ctx.spawn_with_full_restore:
+                            # On level spawn, restore stats for both dragons only if it's a level with the dragons in it
+                            print("[Level Watcher] Dragons detected")
+                            ctx.full_restore()
+                            
+
+
                     # Edit Elites data
                     if ctx.random_elite_elements != 0 and (elites := LEVEL_NAME_TO_ELITES.get(level_name)):
                         for elite_name in elites:
@@ -1243,13 +1224,21 @@ async def level_watcher(ctx: DotDContext):
                 if level_name == "Main Menu":
                     menu_value = ctx.memory.read_bytes(ADDR_MENU_VALUE, 1) or b"\x00"
 
-                    # If the menu value is 0x9 (can see New game/Load game) or 0x12 (Load menu with all 5 save slots),
-                    # we know that the current data will be overwritten and some items will be lost
-                    # Once this menu value changes, we can write back the items to memory
-                    if ctx.last_menu_value == b"\x09" or ctx.last_menu_value == b"\x12":
-                        if menu_value != b"\x09" and menu_value != b"\x12":
-                            ctx._flush_item_state()
-                            print("[Level Watcher] Restored item state after New/Load game")
+                    if ctx.slot:
+                        # The menu value on the "Press the START button" screen is 0x11
+                        # and there is no way to return to this screen once START is pressed
+                        # If the value is 0x11, this means a reset happened (or the client connected before reaching this screen)
+                        # and we need to reapply the patches
+                        if ctx.last_menu_value != b"\x11" and menu_value == b"\x11":
+                            ctx.apply_patches()
+
+                        # If the menu value is 0x9 (can see New game/Load game) or 0x12 (Load menu with all 5 save slots),
+                        # we know that the current data will be overwritten and some items will be lost
+                        # Once this menu value changes, we can write back the items to memory
+                        if ctx.last_menu_value == b"\x09" or ctx.last_menu_value == b"\x12":
+                            if menu_value not in (b"\x09", b"\x12", b"\x00"):
+                                ctx._flush_item_state()
+                                print("[Level Watcher] Restored item state after New/Load game")
 
                     ctx.last_menu_value = menu_value
 
@@ -1293,13 +1282,26 @@ async def wall_running_learner(ctx: DotDContext):
 
         if ctx.addr_spyro_hero is not None and ctx.addr_cynder_hero is not None:
             if ctx.memory.read_u32(ctx.addr_spyro_hero) == CLASS_PTR_CKHKS08HERO and ctx.memory.read_u32(ctx.addr_cynder_hero) == CLASS_PTR_CKHKS08HERO:
+                ctx.memory.write_float(ctx.addr_spyro_hero + 0x9E0, 0.25)
+                ctx.memory.write_float(ctx.addr_cynder_hero + 0x9E0, 0.25)
                 break
 
         await asyncio.sleep(0.1)
 
-    # TODO: Write float instead unless u32 works.
-    ctx.memory.write_float(ctx.addr_spyro_hero + 0x9E0, 0.25)
-    ctx.memory.write_float(ctx.addr_cynder_hero + 0x9E0, 0.25)
+async def story_string_setter(ctx: DotDContext):
+    encoded_string = ctx.story_mode_string.encode("utf-16-le")+b"\x00\x00"
+    while True:
+        try:
+            if ctx.memory.is_connected and ctx._game_version_ok:
+                if ctx.current_level == "Main Menu":
+                    if ctx.memory.read_pointer(0x00A1AD98) != 0x00A9B2F0 or ctx.memory.read_bytes(0x00A9B2F0, len(encoded_string)) != encoded_string:
+                        # Integrity compromised. Restore.
+                        # TODO: the memory at 0x00A9B2F0 is used for other things and is not a viable scratch address. Find another one.
+                        print("[Story String Setter] Integrity compromised. Attempting restoration.")
+                        install_story_mode_string_override(ctx)
+        except Exception as e:
+            print(f"Error in story string setter: {e}")
+        await asyncio.sleep(0.1)
 
 # ---------------------------------------------------------------------------
 # Entry point
@@ -1312,8 +1314,8 @@ def main(*args: str):
         if ctx.memory.is_connected:
             ctx._game_version_ok = ctx.check_game_version()
             if not ctx._game_version_ok:
-                print("Wrong game version detected. Client will run but memory operations are disabled.")
-                print("Please load the NTSC-U version of Dawn of the Dragon and restart the client.")
+                logger.warning("Wrong game version detected. Client will run but memory operations are disabled.")
+                logger.warning("Please load the NTSC-U version of Dawn of the Dragon and restart the client.")
         else:
             # Not connected to PCSX2 yet; the watchdog will check version when it connects
             ctx._game_version_ok = False
@@ -1326,8 +1328,11 @@ def main(*args: str):
         death_task = asyncio.create_task(death_watcher(ctx), name="death watcher")
         goal_task = asyncio.create_task(goal_watcher(ctx), name="goal watcher")
         level_task = asyncio.create_task(level_watcher(ctx), name="level watcher")
+        # story_string_task = asyncio.create_task(story_string_setter(ctx), name="story string setter")
         watchdog_task = asyncio.create_task(emulator_watchdog(ctx), name="emulator watchdog")
 
+        if TRACKER_LOADED:
+            ctx.run_generator()
         if gui_enabled:
             ctx.run_gui()
         ctx.run_cli()

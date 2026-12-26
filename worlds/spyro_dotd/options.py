@@ -17,6 +17,74 @@ from Options import Choice, OptionGroup, PerGameCommonOptions, DeathLinkMixin, R
 # The default for a toggle is "off".
 # If you want a toggle to be on by default, you can use the "DefaultOnToggle" class instead of teh "Toggle" class.
 
+class GoalCondition(Choice):
+    """
+    Sets what condition is required for your goal to trigger.
+
+    Defeat Malefor: Defeat Malefor at his lair, which is always unlocked as the final chapter.
+
+    Elite Hunter: Defeat a set number of elite enemies.
+
+    Clear Chapters: Reach the end of a set number of chapters (excluding Malefor's Lair).
+    """
+    display_name = "Goal Condition"
+
+    # == IDEAS FOR FUTURE GOAL CONDITIONS ==
+    # Complete Chapters: Obtain every item in a set number of chapters. Reuses ClearChaptersThreshold class.
+    # Reach Progress: Meet or beat a set amount of progress (out of 100) on your save file.
+    
+    option_defeat_malefor = 0
+    option_elite_hunter = 1
+    option_clear_chapters = 2
+    # option_complete_chapters = 3
+    # option_reach_progress = 4
+
+    default = option_defeat_malefor
+
+
+class EliteHunterThreshold(Range):
+    """
+    This is the number of Elite enemies you must defeat to trigger goal.
+    NOTE: This option only works if your goal condition is set to Elite Hunter.
+    """
+    display_name = "Elite Hunter Threshold"
+
+    range_start = 1
+    range_end = 8
+
+    default = 8
+
+
+class ClearChaptersThreshold(Range):
+    """
+    This is the number of chapters you must clear to trigger goal.
+    This number does not include Malefor's Lair
+    NOTE: This option only works if your goal condition is set to Clear Chapters.
+    """
+    display_name = "Clear Chapters Threshold"
+
+    range_start = 1
+    range_end = 10
+
+    default = 10
+
+
+class AlwaysDefeatMalefor(Toggle):
+    """
+    If your goal condition is something other than "Defeat Malefor",
+    reaching your goal requirements opens Malefor's Lair, and defeating him will trigger goal.
+    
+    Recommended for a more climactic victory condition
+    or for finishing the game by completing all 11 chapters
+    (rather than just 10) via the "Clear Chapters" goal condition.
+
+    NOT recommended for players who want a low threshold
+    in addition to their Accessibility option set to Minimal,
+    as the fight against Malefor is extremely challenging with no upgrades.
+    """
+    display_name = "Always Defeat Malefor"
+
+
 class LearnToClimb(Toggle):
     """
     Neither dragon can climb vines until it is enabled via the "Wall Climbing" item.
@@ -40,14 +108,28 @@ class ShuffleChapterOrder(Toggle):
     display_name = "Shuffle Chapter Order"
 
 
+class BurnedLandsThreshold(Range):
+    """
+    Let's face it, we all hate the Burned Lands.
+    This number is the number of chapters that are guaranteed to appear before Burned Lands.
+    For example, setting this number to 0 means Burned Lands can appear in place of any chapter,
+    but setting it to 8 means it can only be Chapter 9 or Chapter 10.
+    This option has no effect if Shuffle Chapter Order is disabled, as Burned Lands is always Chapter 9 in vanilla.
+    """
+    display_name = "Burned Lands Threshold"
+
+    range_start = 0
+    range_end = 9
+    default = 5
+
+
 class ShuffledElements(OptionSet):
     """
-    Any elements added to this set will be unselectable until obtained via an item.
-    Fire and Poison are unsupported by this feature due to a lack of checks prior to their use in the Catacombs.
+    Any elements added to this set will be unusable until obtained via an item.
     Use the Spyro/Cynder Elements Handling options for finer control.
     """
     display_name = "Shuffled Elements"
-    valid_keys = {"Electricity", "Ice", "Earth", "Fear", "Wind", "Shadow"}
+    valid_keys = {"Fire", "Ice", "Earth", "Electricity", "Poison", "Shadow", "Fear", "Wind",}
 
 
 class SpyroElementsHandling(Choice):
@@ -110,6 +192,33 @@ class LearnFury(Choice):
 
     default = option_disabled
 
+
+class HyperEnemies(Toggle):
+    """
+    All enemies (including Elite Enemies) will move and attack twice as fast. Does not apply to bosses.
+    """
+    display_name = "Hyper Enemies"
+
+    
+class EnemyHealth(Choice):
+    """
+    Enemies will have more or less health depending on this option. Does not apply to Elite Enemies and bosses.
+
+    Normal: Enemies will spawn with their normal base health, like in Story Mode.
+
+    Half: Enemies will spawn with half of their base health, so they will be easier to kill.
+
+    Double: Enemies will spawn with double their base health. In vanilla, enemies have double health in Chapter Mode.
+    """
+    display_name = "Enemy Health"
+
+    option_normal = 0
+    option_half = 1
+    option_double = 2
+
+    default = option_normal
+    
+
 class RandomEliteElements(Choice):
     """
     All 8 Elite Enemies will have the element required to break their masks randomized, with the color of the mask matching the newly randomized element.
@@ -130,20 +239,107 @@ class RandomEliteElements(Choice):
     default = option_disabled
 
 
+class FewerEliteElementRequirements(Toggle):
+    """
+    Normally, logic expects that you have ALL of an Elite's elements to beat it (so you don't have to reroll the mask).
+    This makes it so only one of the elements is logically required to beat an Elite.
+    It might be necessary to respawn the Elite a few times, since which mask the Elite uses is determined by RNG.
+    Elites with 2 masks have a 2/3 chance to spawn with the first and a 1/3 chance to spawn with the second.
+    Elites with 3 masks have an equal chance to spawn with any mask.
+    """
+    display_name = "Fewer Elite Element Requirements"
+
+
+class FixBrokenArmors(DefaultOnToggle):
+    """
+    Fix Spyro's Silver Helmet and Cynder's Silver Tail, which do not work in vanilla.
+    Spyro's Silver Helmet will increase his melee damage by 20%.
+    Cynder's Silver Tail will increase her melee attack speed by 20%.
+    """
+    display_name = "Fix Broken Armors"
+
+class SpawnWithFullRestore(DefaultOnToggle):
+    """
+    Whenever you enter a new level from the menu,
+    both dragons will spawn with full HP/Mana.
+    """
+    display_name = "Spawn With Full Restore"
+
+
 # We must now define a dataclass inheriting from PerGameCommonOptions that we put all our options in.
 # This is in the format "option_name_in_snake_case: OptionClassName"
 @dataclass
 class DotDOptions(DeathLinkMixin, PerGameCommonOptions):
+    goal_condition: GoalCondition
+    elite_hunter_threshold: EliteHunterThreshold
+    clear_chapters_threshold: ClearChaptersThreshold
+    always_defeat_malefor: AlwaysDefeatMalefor
     shuffle_chapter_order: ShuffleChapterOrder
+    burned_lands_threshold: BurnedLandsThreshold
     shuffled_elements: ShuffledElements
     spyro_elements_handling: SpyroElementsHandling
     cynder_elements_handling: CynderElementsHandling
     learn_to_climb: LearnToClimb
     learn_to_wall_run: LearnToWallRun
     learn_fury: LearnFury
+    hyper_enemies: HyperEnemies
+    enemy_health: EnemyHealth
     random_elite_elements: RandomEliteElements
-    
+    fewer_elite_element_requirements: FewerEliteElementRequirements
+    fix_broken_armors: FixBrokenArmors
+    spawn_with_full_restore: SpawnWithFullRestore
 
-# If we want to group our optionps by similar type we can do so as well. This looks nice on the website.
+
+# If we want to group our options by similar type we can do so as well. This looks nice on the website.
+dotd_option_groups: list[OptionGroup] = [
+    OptionGroup(
+        "Goal Options",
+        [
+            GoalCondition,
+            EliteHunterThreshold,
+            ClearChaptersThreshold,
+            AlwaysDefeatMalefor
+        ]
+    ),
+    OptionGroup(
+        "Level Options",
+        [
+            ShuffleChapterOrder,
+            BurnedLandsThreshold
+        ]
+    ),
+    OptionGroup(
+        "Logic Options",
+        [
+            FewerEliteElementRequirements
+        ]
+    ),
+    OptionGroup(
+        "Item Options",
+        [
+            ShuffledElements,
+            SpyroElementsHandling,
+            CynderElementsHandling,
+            LearnToClimb,
+            LearnToWallRun,
+            LearnFury
+        ]
+    ),
+    OptionGroup(
+        "Enemy Options",
+        [
+            HyperEnemies,
+            EnemyHealth,
+            RandomEliteElements
+        ]
+    ),
+    OptionGroup(
+        "Enhancements",
+        [
+            FixBrokenArmors,
+            SpawnWithFullRestore
+        ]
+    )
+]
 
 # We can also define presets (dict of "option_name_in_snake_case": DefaultValue)

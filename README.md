@@ -10,8 +10,8 @@ An Archipelago integration for *The Legend of Spyro: Dawn of the Dragon* (PS2, N
 * **Red Life Crystal**: +1 Red Life Crystal to both Spyro and Cynder, increasing max HP with enough collected (20, Useful)
 * **Green Magic Crystal**: +1 Green Magic Crystal to both Spyro and Cynder, increasing max Mana with enough collected (20, Useful)
 * **[Spyro | Cynder] [Helmet | Bracers | Tail] [Silver | Gold | Fury]**: Grants the specified piece of armor (18, Useful)
-* **Health Gem S**: Any player-controlled dragon(s) recover 15 HP (Filler)
-* **Mana Gem S**: Any player-controlled dragon(s) recover 15 Mana (Filler)
+* **Small Health Gem**: Any player-controlled dragon(s) recover 15 HP (Filler)
+* **Small Mana Gem**: Any player-controlled dragon(s) recover 15 Mana (Filler)
 * **Progressive Chapter Unlock**: Grants access to the next chapter in the list, be it vanilla or shuffled (10, Progression)
 ### Locations
 * **All 99 Blue Gem Clusters**
@@ -47,8 +47,10 @@ An Archipelago integration for *The Legend of Spyro: Dawn of the Dragon* (PS2, N
   * Reach the Volcano
   * Torches Lit 8/8
 
-### Goal Check
-Defeat Malefor!
+### Goal Options
+* **Defeat Malefor (default)**: The goal is reached when you defeat Malefor, whose lair is always the final level unlokced.
+* **Hunt Elites**: The goal is reached when you defeat a certain number of elite enemies.
+* **Clear Chapters**: The goal is reached when you clear a certain number of chapters from start to finish.
 
 ## Options
 * **Death Link**: If another player in the multiworld dies, Spyro and Cynder instantly die.
@@ -95,13 +97,9 @@ Download the latest release from GitHub and pick _one_ of the following methods 
 
 ## Known Issues
 
-* **Blue Gem EXP duplication on reconnect**: 
-  Reconnecting to the server may reapply EXP from Blue Gems.
-  This can result in higher-than-intended EXP totals but does not break progression.
-* **Health Gem S/Mana Gem S items can briefly allow a dragon's current HP/Mana to exceed their max HP/Mana**
-  This is a byproduct of how the game internally handles max HP/Mana. A fix is possible but is not a high priority at the moment because the weakest enemies deal 20 damage and these filler items recover 15.
+* **See the [GitHub Issues page](https://github.com/IcyPenguin28/DotDAP/issues?q=is%3Aissue+state%3Aopen) for known issues**
 
-* Additional bugs may exist, as this is a very early release
+* Additional bugs not yet logged may exist, as this is a very early release.
 
 ---
 
@@ -135,12 +133,17 @@ Download the latest release from GitHub and pick _one_ of the following methods 
 
 ## Credits
 
-* Primary Contributor: IcyPenguin_
-* Consulting and Debugging: Uroogla, Dragonsoul5000
-* Special thanks to EVZone on RetroAchievements for finding most relevant memory addresses
+* Primary Contributors: IcyPenguin_, Dragonsoul5000
+* Consulting and Debugging: Uroogla
+* Special thanks to EVZone on RetroAchievements for finding a lot of relevant memory addresses
 
 ---
 
 ## Feedback
 
-If you encounter issues or bugs, please open an issue on GitHub or ping `@IcyPenguin_` in the Dawn of the Dragon thread in the Archipelago Discord server.
+If you encounter issues or bugs, please open an issue on GitHub or ping `@IcyPenguin_` and/or `@Dragonsoul5000` in the Dawn of the Dragon thread in the [Archipelago Discord server](https://discord.gg/archipelago).
+
+
+## AI Usage Disclosure
+
+This project has been written almost entirely by human beings. Minor AI assistance was used in the initial stages of this proejct for learning purposes in interfacing with the Archipelago API, as the original author had never created an apworld before. Any code suggested by an LLM during that period, if it was implemented, was *thoroughly* reviewed, tested, and sometimes even edited if necessary by a human being. AI is no longer a part of our workflow, and hasn't been since the release of 0.1.0 on June 7, 2026. In no way whatsoever is this project fully vibecoded.

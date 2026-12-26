@@ -168,12 +168,12 @@ THE_DESTROYER_SUBREGION_LOCATIONS = {
     "Destroyer Top Half": [
         "Destroyer Blue Gem - Right Shoulder Left",
         "Destroyer Blue Gem - Right Shoulder Right",
+        "Destroyer Health Gem - Right Arm",
+        "Destroyer Mana Gem - Right Arm",
         "Destroyer Armor Chest - Right Arm"
     ],
     "Destroyer Armpit and Beyond": [
         "Destroyer Blue Gem - Under Right Armpit",
-        "Destroyer Health Gem - Right Arm",
-        "Destroyer Mana Gem - Right Arm",
         "Destroyer Mana Gem - Mouth",
         "Objective Complete - Destroy all the crystals of the Destroyer",
         "The Destroyer Cleared"
@@ -250,8 +250,18 @@ def connect_regions(world: DotDWorld) -> None:
 
     if world.options.shuffle_chapter_order:
         shuffled = list(SHUFFLEABLE_CHAPTERS)
-        world.random.shuffle(shuffled)
+        if world.options.burned_lands_threshold.value == 0:
+            # Burned Lands can appear anywhere. Shuffle as normal.
+            world.random.shuffle(shuffled)
+        else:
+            # Burned Lands Threshold option is enabled (> 0), and so must be taken out and inserted later.
+            # BL is reinserted at any index on or beyond the threshold option.
+            shuffled.remove("Burned Lands")
+            world.random.shuffle(shuffled)
+            bl_chapter_index = world.random.randrange(world.options.burned_lands_threshold.value, len(SHUFFLEABLE_CHAPTERS))
+            shuffled.insert(bl_chapter_index, "Burned Lands")
     else:
+        # Vanilla chapter order
         shuffled = list(SHUFFLEABLE_CHAPTERS)
 
     # Support UT
@@ -282,9 +292,20 @@ def connect_regions(world: DotDWorld) -> None:
             return lambda state: state.count("Progressive Chapter Unlock", player) >= n
         menu.connect(region, f"Menu -> Chapter {i + 1}", make_rule(i))
 
-    # Malefor's Lair unlocks once every other chapter has been unlocked
-    menu.connect(malefor, "Menu -> Malefor's Lair",
-                 lambda state: state.count("Progressive Chapter Unlock", player) >= len(regions))
+    # Malefor's Lair accessibility depends on goal options
+    goal = world.options.goal_condition.current_key
+    needs_malefor = world.options.always_defeat_malefor.value
+    if goal == "defeat_malefor":
+        menu.connect(malefor, "Menu -> Malefor's Lair",
+                lambda state: state.count("Progressive Chapter Unlock", player) >= len(regions))
+    elif needs_malefor:
+        if goal == "elite_hunter":
+            menu.connect(malefor, "Menu -> Malefor's Lair",
+                    lambda state: state.count("Elite Mask", player) >= world.options.elite_hunter_threshold.value)
+        elif goal == "clear_chapters":
+            menu.connect(malefor, "Menu -> Malefor's Lair",
+                    lambda state: state.count("Chapter Clear", player) >= world.options.clear_chapters_threshold.value)
+    # else: Malefor's Lair should never need to be accessible.
 
 
 def connect_subregions_catacombs(world: DotDWorld):
